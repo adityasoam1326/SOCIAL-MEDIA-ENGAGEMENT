@@ -283,6 +283,18 @@ def build_dashboard() -> Path:
     .badge-ok {{ background: #dcfce7; color: #166534; }}
     .badge-warn {{ background: #fef3c7; color: #92400e; }}
     .insight-list {{ margin: 6px 0 0; padding-left: 18px; line-height: 1.6; font-size: 0.9rem; }}
+    .print-btn {{
+      padding: 7px 12px; border-radius: 6px; border: 1px solid #38bdf8; background: #0284c7;
+      color: #fff; font-size: 0.84rem; font-weight: 600; cursor: pointer; align-self: flex-end;
+    }}
+    .print-btn:hover {{ background: #0369a1; }}
+    @media print {{
+      body {{ background: #fff; }}
+      nav.tabs, .controls {{ display: none !important; }}
+      .tab-panel {{ display: block !important; page-break-after: always; }}
+      .tab-panel:last-of-type {{ page-break-after: auto; }}
+      .card, .kpi-card {{ break-inside: avoid; box-shadow: none; }}
+    }}
     @media (max-width: 600px) {{ .grid-2 {{ grid-template-columns: 1fr; }} }}
   </style>
 </head>
@@ -306,6 +318,7 @@ def build_dashboard() -> Path:
           <option value="exc">Exclude Viral Outliers (Typical View)</option>
         </select>
       </label>
+      <button class="print-btn" onclick="printAllPages()">Print / Save All Pages (PDF)</button>
     </div>
   </header>
 
@@ -462,6 +475,15 @@ def build_dashboard() -> Path:
       document.getElementById(tabId).classList.add('active');
       btn.classList.add('active');
       window.dispatchEvent(new Event('resize'));
+    }}
+
+    function printAllPages() {{
+      document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'block');
+      window.dispatchEvent(new Event('resize'));
+      setTimeout(() => {{
+        window.print();
+        document.querySelectorAll('.tab-panel').forEach(p => p.style.display = '');
+      }}, 300);
     }}
 
     function renderAll() {{
