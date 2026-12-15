@@ -1,0 +1,99 @@
+// ============================================================================
+// SocialPulse — Documented DAX Measures (Create a '_Measures' Table in Power BI)
+// ============================================================================
+
+// 1. Volume & Exposure Measures
+Total Posts =
+COUNTROWS(fact_video_posts)
+
+Valid Rate Posts =
+CALCULATE(
+    COUNTROWS(fact_video_posts),
+    fact_video_posts[is_valid_for_rate_flag] = 1
+)
+
+Total Views =
+SUM(fact_video_posts[view_count])
+
+Median Views =
+MEDIAN(fact_video_posts[view_count])
+
+Average Views per Post =
+DIVIDE([Total Views], [Total Posts], BLANK())
+
+// 2. Engagement Interaction Measures
+Total Likes =
+SUM(fact_video_posts[like_count])
+
+Total Comments =
+SUM(fact_video_posts[comment_count])
+
+Total Engagement =
+SUM(fact_video_posts[total_engagement])
+
+Average Engagement per Post =
+DIVIDE([Total Engagement], [Total Posts], BLANK())
+
+// 3. Engagement Rate Measures (Weighted vs. Post-Level Median/Mean)
+// Safe zero-denominator handling via DIVIDE()
+Weighted Engagement Rate (%) =
+DIVIDE([Total Engagement], [Total Views], BLANK()) * 100
+
+Median Post Engagement Rate (%) =
+CALCULATE(
+    MEDIAN(fact_video_posts[engagement_rate_pct]),
+    fact_video_posts[is_valid_for_rate_flag] = 1
+)
+
+Mean Post Engagement Rate (%) =
+CALCULATE(
+    AVERAGE(fact_video_posts[engagement_rate_pct]),
+    fact_video_posts[is_valid_for_rate_flag] = 1
+)
+
+Like to View Ratio (%) =
+DIVIDE([Total Likes], [Total Views], BLANK()) * 100
+
+Comment to View Ratio (%) =
+DIVIDE([Total Comments], [Total Views], BLANK()) * 100
+
+// 4. Domain & Edge-Case Measures
+Sports & Entertainment Posts =
+CALCULATE(
+    [Total Posts],
+    dim_topic[domain_group] = "Sports & Entertainment"
+)
+
+Sports & Entertainment Weighted Rate (%) =
+CALCULATE(
+    [Weighted Engagement Rate (%)],
+    dim_topic[domain_group] = "Sports & Entertainment"
+)
+
+Zero View Posts =
+CALCULATE(
+    [Total Posts],
+    fact_video_posts[is_zero_view_flag] = 1
+)
+
+Viral Outlier Posts (IQR) =
+CALCULATE(
+    [Total Posts],
+    fact_video_posts[is_viral_outlier_flag] = 1
+)
+
+Non-Viral Weighted Rate (%) =
+CALCULATE(
+    [Weighted Engagement Rate (%)],
+    fact_video_posts[is_viral_outlier_flag] = 0
+)
+
+// 5. Ranking & Time Intelligence Helpers
+Category Rank (Median Rate) =
+RANKX(
+    ALLSELECTED(dim_category[category_name]),
+    [Median Post Engagement Rate (%)],
+    ,
+    DESC,
+    DENSE
+)
