@@ -1,9 +1,5 @@
 topic_id,query_name,domain_group
-1,AI,Benchmark Topics
-2,education,Benchmark Topics
-3,news,Benchmark Topics
-4,technology,Benchmark Topics
-5,gaming,Sports & Entertainment
-6,movies,Sports & Entertainment
-7,music,Sports & Entertainment
-8,sports,Sports & Entertainment
+1,gaming,Sports & Entertainment
+2,movies,Sports & Entertainment
+3,music,Sports & Entertainment
+4,sports,Sports & Entertainment

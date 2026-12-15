@@ -257,6 +257,6 @@ INNER JOIN DIM_TOPIC t    ON f.topic_id = t.topic_id
 INNER JOIN DIM_CATEGORY c ON f.category_id = c.category_id
 WHERE f.video_id IN (
     '1-s-xpgT7EE', 'rNcMFBHikKc', '-uT14vLwn14', 'na6pHzMd0rY', 'KdXQIYc6xWY',
-    'bU8emuzp2BI', 'NBSUkKSA1BI', 'ZJxmk3eFEL4', 'bB94kfyjO3w', 'vcARypELAqY'
+    'bU8emuzp2BI', 'NBSUkKSA1BI', '-yVrN03f610', 'ZJxmk3eFEL4', 'vcARypELAqY'
 )
 ORDER BY f.view_count DESC;

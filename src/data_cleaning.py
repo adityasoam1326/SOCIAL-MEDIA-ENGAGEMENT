@@ -44,13 +44,19 @@ def classify_duration_format(seconds: int | float) -> str:
     return "Long-Form (>20 min)"
 
 
-def clean_social_data(raw_df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, object]]:
+def clean_social_data(
+    raw_df: pd.DataFrame, domain_scope: str = "sports_entertainment"
+) -> Tuple[pd.DataFrame, Dict[str, object]]:
     """Clean raw YouTube engagement data and return (cleaned_df, audit_metrics).
 
     Parameters
     ----------
     raw_df : pd.DataFrame
         Untouched DataFrame loaded from ``data/raw/data.csv``.
+    domain_scope : str
+        ``"sports_entertainment"`` (default) filters to Sports & Entertainment
+        topics (sports, music, gaming, movies) per project requirements;
+        ``"all"`` retains all 8 raw topics.
 
     Returns
     -------
@@ -70,17 +76,7 @@ def clean_social_data(raw_df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, obj
         df = df.drop_duplicates(subset=["video_id"], keep="first").reset_index(drop=True)
     audit["duplicate_video_ids_removed"] = dup_count
 
-    # 2. Clean text columns and preserve description missingness indicator
-    df["has_description"] = (
-        df["description"].notna() & (df["description"].astype(str).str.strip() != "")
-    ).astype(int)
-    audit["missing_descriptions_filled"] = int((df["has_description"] == 0).sum())
-    df["description"] = df["description"].fillna("").astype(str).str.strip()
-
-    for col in ["video_id", "title", "channel_title", "default_language"]:
-        df[col] = df[col].astype(str).str.strip()
-
-    # Standardize query topic casing ('AI' uppercase, others lowercase)
+    # 2. Standardize query topic and apply problem-statement domain filter
     df["query"] = (
         df["query"]
         .astype(str)
@@ -92,6 +88,22 @@ def clean_social_data(raw_df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, obj
         "Sports & Entertainment",
         "Benchmark Topics",
     )
+    if domain_scope == "sports_entertainment":
+        before_scope = len(df)
+        df = df[df["domain_group"] == "Sports & Entertainment"].reset_index(drop=True)
+        audit["non_domain_rows_excluded"] = int(before_scope - len(df))
+    else:
+        audit["non_domain_rows_excluded"] = 0
+
+    # 3. Clean text columns and preserve description missingness indicator
+    df["has_description"] = (
+        df["description"].notna() & (df["description"].astype(str).str.strip() != "")
+    ).astype(int)
+    audit["missing_descriptions_filled"] = int((df["has_description"] == 0).sum())
+    df["description"] = df["description"].fillna("").astype(str).str.strip()
+
+    for col in ["video_id", "title", "channel_title", "default_language"]:
+        df[col] = df[col].astype(str).str.strip()
 
     # Normalize regional language tags (e.g., en-US -> en) while keeping original
     df["base_language"] = df["default_language"].str.split("-").str[0].str.lower()
