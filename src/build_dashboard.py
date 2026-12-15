@@ -1,17 +1,20 @@
-"""Build a basic, beginner-friendly 7-graph interactive HTML dashboard.
+"""Build a natural, basic 12-graph interactive HTML dashboard matching app.py.
 
-Matches app.py on the cleaned 1,756-row Sports & Entertainment dataset and
-includes Print / Save All Pages (PDF).
+4 clean pages x 3 basic graphs each = 12 natural visuals on the cleaned
+1,756-row Sports & Entertainment dataset, with Print / Save All Pages (PDF).
 """
 
+from collections import Counter
 import html
 import json
 from pathlib import Path
+import re
 import pandas as pd
 from plotly.offline import get_plotlyjs
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROCESSED_CSV = PROJECT_ROOT / "data" / "processed" / "socialpulse_cleaned.csv"
+TEN_POST_SE_CSV = PROJECT_ROOT / "data" / "interim" / "ten_post_verification_sports_ent.csv"
 TEN_POST_CSV = PROJECT_ROOT / "data" / "interim" / "ten_post_verification.csv"
 OUT_HTML = PROJECT_ROOT / "reports" / "SocialPulse_Dashboard.html"
 
@@ -21,6 +24,8 @@ def _compute_slice_payload(df_slice: pd.DataFrame) -> dict:
     total_posts = int(len(df_slice))
     valid_posts = int(len(valid))
     total_views = int(df_slice["view_count"].sum())
+    total_likes = int(df_slice["like_count"].sum())
+    total_comments = int(df_slice["comment_count"].sum())
     total_eng = int(df_slice["total_engagement"].sum())
     weighted_rate = round((total_eng / total_views) * 100.0, 2) if total_views > 0 else 0.0
     median_rate = round(float(valid["engagement_rate_pct"].median()), 2) if valid_posts > 0 else 0.0
@@ -40,6 +45,15 @@ def _compute_slice_payload(df_slice: pd.DataFrame) -> dict:
         .sort_values("median_rate", ascending=True)
     )
 
+    ch_tbl = (
+        valid.groupby("channel_title", as_index=False)
+        .agg(videos=("video_id", "count"), total_eng=("total_engagement", "sum"))
+        .query("videos >= 2")
+        .sort_values("total_eng", ascending=False)
+        .head(10)
+        .iloc[::-1]
+    )
+
     weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     day_tbl = valid.groupby("weekday_name", as_index=False).agg(median_rate=("engagement_rate_pct", "median"))
     day_tbl["weekday_name"] = pd.Categorical(day_tbl["weekday_name"], categories=weekdays, ordered=True)
@@ -47,17 +61,34 @@ def _compute_slice_payload(df_slice: pd.DataFrame) -> dict:
 
     hour_tbl = valid.groupby("publish_hour", as_index=False).agg(median_rate=("engagement_rate_pct", "median")).sort_values("publish_hour")
 
+    m_posts = df_slice.groupby("year_month", as_index=False).agg(posts=("video_id", "count"))
+    m_rate = valid.groupby("year_month", as_index=False).agg(median_rate=("engagement_rate_pct", "median"))
+    m_df = m_posts.merge(m_rate, on="year_month", how="left").fillna(0.0)
+    m_df = m_df[m_df["posts"] >= 5].sort_values("year_month")
+
     edge_counts = [
         int(df_slice["is_zero_view_flag"].sum()),
         int(df_slice["is_ratio_anomaly_flag"].sum()),
         int(df_slice["is_zero_duration_flag"].sum()),
         int(df_slice["is_viral_outlier_flag"].sum()),
     ]
+    non_viral = valid[valid["is_viral_outlier_flag"] == 0]
+    skew_vals = [
+        round(float(valid["view_count"].mean()), 1) if valid_posts > 0 else 0.0,
+        round(float(non_viral["view_count"].mean()), 1) if len(non_viral) > 0 else 0.0,
+        round(float(valid["view_count"].median()), 1) if valid_posts > 0 else 0.0,
+    ]
+    tag_counts = Counter(
+        t.lower() for txt in df_slice["description"].dropna().astype(str) for t in re.findall(r"#([A-Za-z0-9_]+)", txt)
+    ).most_common(10)
+    tags_rev = list(reversed(tag_counts))
 
     return {
         "kpis": {
             "total_posts": total_posts,
             "total_views": total_views,
+            "total_likes": total_likes,
+            "total_comments": total_comments,
             "total_eng": total_eng,
             "weighted_rate": weighted_rate,
             "median_rate": median_rate,
@@ -70,15 +101,20 @@ def _compute_slice_payload(df_slice: pd.DataFrame) -> dict:
         },
         "categories": {"name": cat_tbl["category_name"].tolist(), "median_rate": [round(float(x), 2) for x in cat_tbl["median_rate"]]},
         "formats": {"name": fmt_tbl["duration_format"].tolist(), "median_rate": [round(float(x), 2) for x in fmt_tbl["median_rate"]]},
+        "channels": {"name": ch_tbl["channel_title"].tolist(), "total_eng": ch_tbl["total_eng"].astype(int).tolist()},
         "weekdays": {"name": day_tbl["weekday_name"].astype(str).tolist(), "median_rate": [round(float(x), 2) for x in day_tbl["median_rate"]]},
         "hours": {"hour": hour_tbl["publish_hour"].astype(int).tolist(), "median_rate": [round(float(x), 2) for x in hour_tbl["median_rate"]]},
+        "monthly": {"ym": m_df["year_month"].tolist(), "posts": m_df["posts"].astype(int).tolist(), "median_rate": [round(float(x), 2) for x in m_df["median_rate"]]},
         "edge_counts": edge_counts,
+        "skew_vals": skew_vals,
+        "hashtags": {"tag": ["#" + k for k, _ in tags_rev], "count": [int(v) for _, v in tags_rev]},
     }
 
 
 def build_dashboard() -> Path:
     df = pd.read_csv(PROCESSED_CSV)
-    ten_df = pd.read_csv(TEN_POST_CSV)
+    ten_path = TEN_POST_SE_CSV if TEN_POST_SE_CSV.exists() else TEN_POST_CSV
+    ten_df = pd.read_csv(ten_path)
 
     slices = {"all": _compute_slice_payload(df), "no_outliers": _compute_slice_payload(df[df["is_viral_outlier_flag"] == 0])}
     for q in sorted(df["query"].unique()):
@@ -86,7 +122,7 @@ def build_dashboard() -> Path:
 
     ten_rows_html = []
     for _, r in ten_df.iterrows():
-        rate = "<span class='badge badge-warn'>NULL (0 views)</span>" if pd.isna(r["engagement_rate_rounded_6"]) else f"<b>{r['engagement_rate_rounded_6']:.6f}%</b>"
+        rate = "<span class='badge-warn'>NULL (0 views)</span>" if pd.isna(r["engagement_rate_rounded_6"]) else f"<b>{r['engagement_rate_rounded_6']:.6f}%</b>"
         ten_rows_html.append(
             f"<tr><td><code>{html.escape(str(r['video_id']))}</code></td>"
             f"<td>{html.escape(str(r['query']))}</td>"
@@ -99,6 +135,19 @@ def build_dashboard() -> Path:
             f"<td class='num'>{rate}</td></tr>"
         )
 
+    top10_rows_html = []
+    for _, r in df.nlargest(10, "view_count").iterrows():
+        rate_s = "NULL" if pd.isna(r["engagement_rate_pct"]) else f"{r['engagement_rate_pct']:.2f}%"
+        top10_rows_html.append(
+            f"<tr><td><code>{html.escape(str(r['video_id']))}</code></td>"
+            f"<td>{html.escape(str(r['query']))}</td>"
+            f"<td>{html.escape(str(r['category_name']))}</td>"
+            f"<td>{html.escape(str(r['channel_title']))}</td>"
+            f"<td>{html.escape(str(r['duration_format']))}</td>"
+            f"<td class='num'>{int(r['view_count']):,}</td>"
+            f"<td class='num'>{rate_s}</td></tr>"
+        )
+
     plotly_js = get_plotlyjs()
     slices_json = json.dumps(slices)
 
@@ -107,7 +156,7 @@ def build_dashboard() -> Path:
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SocialPulse — Basic Sports &amp; Entertainment Dashboard</title>
+  <title>SocialPulse — Sports &amp; Entertainment Dashboard (12 Graphs)</title>
   <script>{plotly_js}</script>
   <style>
     :root {{ --bg:#f1f5f9; --card:#ffffff; --primary:#1f4e78; --text:#0f172a; --muted:#475569; --border:#e2e8f0; }}
@@ -135,7 +184,7 @@ def build_dashboard() -> Path:
     .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:15px; margin-bottom:14px; }}
     .card h3 {{ margin:0 0 8px; font-size:0.96rem; }}
     .chart-box {{ width:100%; height:310px; }}
-    table {{ width:100%; border-collapse:collapse; font-size:0.83rem; }}
+    table {{ width:100%; border-collapse:collapse; font-size:0.82rem; }}
     th,td {{ padding:8px 10px; border-bottom:1px solid var(--border); text-align:left; }}
     th {{ background:#f8fafc; color:var(--primary); font-weight:600; }}
     td.num {{ text-align:right; font-variant-numeric:tabular-nums; }}
@@ -147,7 +196,7 @@ def build_dashboard() -> Path:
 <body>
   <header>
     <div>
-      <h1>SocialPulse — Basic Sports &amp; Entertainment Dashboard (7 Graphs)</h1>
+      <h1>SocialPulse — Sports &amp; Entertainment Dashboard (12 Natural Graphs)</h1>
       <p>1,756 Cleaned Posts (Sports, Music, Gaming, Movies) &bull; Python • Oracle SQL • Power BI</p>
     </div>
     <div class="controls">
@@ -166,9 +215,10 @@ def build_dashboard() -> Path:
   </header>
 
   <nav class="tabs">
-    <button class="tab-btn active" onclick="openTab('tab1',this)">1. Overview &amp; Content Types (4 Graphs)</button>
-    <button class="tab-btn" onclick="openTab('tab2',this)">2. Best Posting Day &amp; Hour (2 Graphs)</button>
-    <button class="tab-btn" onclick="openTab('tab3',this)">3. Edge Cases &amp; 10-Post Audit (1 Graph)</button>
+    <button class="tab-btn active" onclick="openTab('tab1',this)">1. Topic &amp; Audience Overview</button>
+    <button class="tab-btn" onclick="openTab('tab2',this)">2. Content Types &amp; Channels</button>
+    <button class="tab-btn" onclick="openTab('tab3',this)">3. Posting Time &amp; Monthly Trends</button>
+    <button class="tab-btn" onclick="openTab('tab4',this)">4. Edge Cases &amp; 10-Post Audit</button>
   </nav>
 
   <main>
@@ -189,21 +239,38 @@ def build_dashboard() -> Path:
         <div class="card"><h3>1. Median Engagement Rate (%) by Topic</h3><div id="chart-t-rate" class="chart-box"></div></div>
         <div class="card"><h3>2. Total Engagement (Likes + Comments) by Topic</h3><div id="chart-t-eng" class="chart-box"></div></div>
       </div>
-      <div class="grid-2">
-        <div class="card"><h3>3. Top Content Categories Ranked (Median Eng. Rate %)</h3><div id="chart-cats" class="chart-box"></div></div>
-        <div class="card"><h3>4. Video Duration Formats Ranked (Median Eng. Rate %)</h3><div id="chart-fmts" class="chart-box"></div></div>
-      </div>
+      <div class="card"><h3>3. Audience Engagement Split: Likes vs. Comments</h3><div id="chart-comp" class="chart-box"></div></div>
     </section>
 
     <section id="tab2" class="tab-panel">
       <div class="grid-2">
-        <div class="card"><h3>5. Median Engagement Rate (%) by Day of Week</h3><div id="chart-day" class="chart-box"></div></div>
-        <div class="card"><h3>6. Median Engagement Rate (%) by Hour of Day (UTC)</h3><div id="chart-hour" class="chart-box"></div></div>
+        <div class="card"><h3>4. Top Content Categories Ranked (Median Eng. Rate %)</h3><div id="chart-cats" class="chart-box"></div></div>
+        <div class="card"><h3>5. Video Duration Formats Ranked (Median Eng. Rate %)</h3><div id="chart-fmts" class="chart-box"></div></div>
+      </div>
+      <div class="card"><h3>6. Top 10 Channels (&ge;2 Videos) by Total Engagement</h3><div id="chart-channels" class="chart-box"></div></div>
+      <div class="card">
+        <h3>Top 10 Most Viewed Viral Videos</h3>
+        <div style="overflow-x:auto;">
+          <table><thead><tr><th>Video ID</th><th>Topic</th><th>Category</th><th>Channel</th><th>Format</th><th class="num">Views</th><th class="num">Eng. Rate</th></tr></thead>
+          <tbody>{"".join(top10_rows_html)}</tbody></table>
+        </div>
       </div>
     </section>
 
     <section id="tab3" class="tab-panel">
-      <div class="card"><h3>7. Edge Cases Detected &amp; Safely Flagged</h3><div id="chart-edge" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><h3>7. Median Engagement Rate (%) by Day of Week</h3><div id="chart-day" class="chart-box"></div></div>
+        <div class="card"><h3>8. Median Engagement Rate (%) by Hour of Day (UTC)</h3><div id="chart-hour" class="chart-box"></div></div>
+      </div>
+      <div class="card"><h3>9. Monthly Upload Volume &amp; Median Engagement Rate Trend</h3><div id="chart-monthly" class="chart-box"></div></div>
+    </section>
+
+    <section id="tab4" class="tab-panel">
+      <div class="grid-2">
+        <div class="card"><h3>10. Edge Cases Detected &amp; Safely Flagged</h3><div id="chart-edge" class="chart-box"></div></div>
+        <div class="card"><h3>11. Why Viral Outliers Skew Mean Views</h3><div id="chart-skew" class="chart-box"></div></div>
+      </div>
+      <div class="card"><h3>12. Top 10 Hashtags Used in Sports &amp; Entertainment</h3><div id="chart-tags" class="chart-box"></div></div>
       <div class="card">
         <h3>Verify Engagement Rate for 10 Sample Posts</h3>
         <div style="overflow-x:auto;">
@@ -243,11 +310,16 @@ def build_dashboard() -> Path:
       const base = {{ margin:{{l:120,r:20,t:15,b:40}}, paper_bgcolor:'#fff', plot_bgcolor:'#fff' }};
       Plotly.newPlot('chart-t-rate', [{{ type:'bar', orientation:'h', y:d.topics.query, x:d.topics.median_rate, marker:{{color:'#1f4e78'}}, text:d.topics.median_rate.map(v=>v+'%'), textposition:'auto' }}], {{ ...base, margin:{{l:85,r:20,t:15,b:40}}, xaxis:{{title:'Median Eng. Rate (%)'}} }}, {{responsive:true}});
       Plotly.newPlot('chart-t-eng', [{{ type:'bar', orientation:'h', y:d.topics.query, x:d.topics.total_eng, marker:{{color:'#16a34a'}}, text:d.topics.total_eng.map(v=>(v/1e6).toFixed(1)+'M'), textposition:'auto' }}], {{ ...base, margin:{{l:85,r:20,t:15,b:40}}, xaxis:{{title:'Total Engagement'}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-comp', [{{ type:'pie', hole:0.55, labels:['Likes','Comments'], values:[k.total_likes,k.total_comments], marker:{{colors:['#1f4e78','#f18f01']}}, textinfo:'label+percent' }}], {{ margin:{{l:20,r:20,t:10,b:20}} }}, {{responsive:true}});
       Plotly.newPlot('chart-cats', [{{ type:'bar', orientation:'h', y:d.categories.name, x:d.categories.median_rate, marker:{{color:'#2e86ab'}}, text:d.categories.median_rate.map(v=>v+'%'), textposition:'auto' }}], {{ ...base, margin:{{l:140,r:20,t:15,b:40}}, xaxis:{{title:'Median Eng. Rate (%)'}} }}, {{responsive:true}});
       Plotly.newPlot('chart-fmts', [{{ type:'bar', orientation:'h', y:d.formats.name, x:d.formats.median_rate, marker:{{color:'#f18f01'}}, text:d.formats.median_rate.map(v=>v+'%'), textposition:'auto' }}], {{ ...base, margin:{{l:140,r:20,t:15,b:40}}, xaxis:{{title:'Median Eng. Rate (%)'}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-channels', [{{ type:'bar', orientation:'h', y:d.channels.name, x:d.channels.total_eng, marker:{{color:'#1f4e78'}}, text:d.channels.total_eng.map(v=>(v/1e6).toFixed(1)+'M'), textposition:'auto' }}], {{ ...base, margin:{{l:145,r:20,t:15,b:40}}, xaxis:{{title:'Total Engagement'}} }}, {{responsive:true}});
       Plotly.newPlot('chart-day', [{{ type:'bar', x:d.weekdays.name, y:d.weekdays.median_rate, marker:{{color:'#1f4e78'}}, text:d.weekdays.median_rate.map(v=>v+'%'), textposition:'auto' }}], {{ margin:{{l:50,r:20,t:15,b:45}}, yaxis:{{title:'Median Rate (%)'}} }}, {{responsive:true}});
       Plotly.newPlot('chart-hour', [{{ type:'scatter', mode:'lines+markers', x:d.hours.hour, y:d.hours.median_rate, line:{{color:'#2e86ab',width:2.5}} }}], {{ margin:{{l:50,r:20,t:15,b:45}}, xaxis:{{title:'Hour (UTC)',dtick:2}}, yaxis:{{title:'Median Rate (%)'}} }}, {{responsive:true}});
-      Plotly.newPlot('chart-edge', [{{ type:'bar', x:['Zero Views','Ratio Anom.','Zero Dur.','Viral Outliers'], y:d.edge_counts, marker:{{color:['#d97706','#f59e0b','#2e86ab','#c73e1d']}}, text:d.edge_counts, textposition:'auto' }}], {{ margin:{{l:45,r:15,t:15,b:45}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-monthly', [{{ type:'bar', x:d.monthly.ym, y:d.monthly.posts, name:'Posts', marker:{{color:'#cbd5e1'}} }}, {{ type:'scatter', mode:'lines+markers', x:d.monthly.ym, y:d.monthly.median_rate, name:'Median Rate (%)', yaxis:'y2', line:{{color:'#c73e1d',width:2.5}} }}], {{ margin:{{l:50,r:50,t:15,b:55}}, yaxis:{{title:'Posts'}}, yaxis2:{{title:'Median Rate (%)',overlaying:'y',side:'right'}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-edge', [{{ type:'bar', x:['Zero Views','Ratio Anom.','Zero Dur.','Viral Outliers'], y:d.edge_counts, marker:{{color:'#d97706'}}, text:d.edge_counts, textposition:'auto' }}], {{ margin:{{l:45,r:15,t:15,b:45}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-skew', [{{ type:'bar', x:['Mean (With Viral)','Mean (No Viral)','Median'], y:d.skew_vals, marker:{{color:'#c73e1d'}}, text:d.skew_vals.map(v=>fmtCompact(v)), textposition:'auto' }}], {{ margin:{{l:50,r:15,t:15,b:45}} }}, {{responsive:true}});
+      Plotly.newPlot('chart-tags', [{{ type:'bar', orientation:'h', y:d.hashtags.tag, x:d.hashtags.count, marker:{{color:'#4b3f72'}}, text:d.hashtags.count, textposition:'auto' }}], {{ ...base, margin:{{l:105,r:20,t:15,b:40}}, xaxis:{{title:'Post Count'}} }}, {{responsive:true}});
     }}
     document.getElementById('sliceFilter').addEventListener('change', renderAll);
     renderAll();
@@ -255,7 +327,7 @@ def build_dashboard() -> Path:
 </body>
 </html>"""
     OUT_HTML.write_text(html_content, encoding="utf-8")
-    print(f"Generated basic 7-graph dashboard: {OUT_HTML} ({OUT_HTML.stat().st_size:,} bytes)")
+    print(f"Generated 12-graph natural dashboard: {OUT_HTML} ({OUT_HTML.stat().st_size:,} bytes)")
     return OUT_HTML
 
 
