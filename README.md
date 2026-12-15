@@ -18,7 +18,7 @@ Organizations publishing video content across Sports, Entertainment, and broader
 
 ## 2. Technology Stack
 
-- **Python**: `pandas`, `numpy`, `matplotlib`, `seaborn`, `scipy`, `openpyxl`, `reportlab`, `nbformat`, `pytest`
+- **Python**: `pandas`, `numpy`, `matplotlib`, `seaborn`, `plotly`, `streamlit`, `scipy`, `openpyxl`, `reportlab`, `nbformat`, `pytest`
 - **Database**: Oracle SQL (`sql/01_create_tables.sql`–`04_validation_queries.sql`: PK/FK constraints, views, CTEs, `CASE`, `RANK`, `DENSE_RANK`, `LAG`, `NULLIF`)
 - **Visualization**: Microsoft Power BI (Star Schema, DAX `DIVIDE`/`RANKX`, custom theme JSON, 4-page layout with slicers & drill-down)
 - **Version Control & Docs**: Git, Markdown, PDF report
@@ -43,7 +43,11 @@ SocialPulse/
 │   ├── data_loader.py               # Schema validation & edge-case profiling
 │   ├── data_cleaning.py             # Flagging pipeline & star-schema splitter
 │   ├── feature_engineering.py       # Zero-denominator-safe KPI formulas
-│   └── validation.py                # Python vs. relational SQL reconciliation
+│   ├── validation.py                # Python vs. relational SQL reconciliation
+│   ├── visualizations.py            # Generates visual Star-Schema & analytical PNG charts
+│   ├── build_dashboard.py           # Generates 4-page interactive Plotly HTML dashboard
+│   └── generate_report.py           # Generates full academic & combined PDF report
+├── app.py                           # Interactive Streamlit visual dashboard (`streamlit run app.py`)
 ├── notebooks/
 │   ├── 01_data_understanding.ipynb
 │   ├── 02_data_cleaning.ipynb
@@ -83,9 +87,12 @@ git clone <your-repo-url>
 cd SocialPulse
 pip install -r requirements.txt
 
-# Run automated tests & Python-vs-SQL reconciliation
+# Run automated tests, reconciliation, visual charts & interactive dashboards
 python -m pytest -v
 python src/validation.py
+python src/visualizations.py
+python src/build_dashboard.py
+streamlit run app.py
 ```
 
 ### Oracle SQL Workflow
