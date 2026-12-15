@@ -1,13 +1,16 @@
-"""All-in-One Interactive Streamlit Dashboard Report for SocialPulse.
+"""SocialPulse — Simple, Beginner-Friendly 4-Page Engagement Dashboard.
+
+Strictly aligned with the HCL Social Media Engagement Analysis rubric:
+1. Executive Overview & Engagement Rate Formula
+2. Top Content Types & Formats Ranked
+3. Best Posting Day & Hour Analysis
+4. 10-Post Verification & Edge-Case Data Quality Audit
 
 Run with:
     streamlit run app.py
 """
 
-from collections import Counter
 from pathlib import Path
-import re
-import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -18,7 +21,7 @@ PROCESSED_CSV = PROJECT_ROOT / "data" / "processed" / "socialpulse_cleaned.csv"
 TEN_POST_CSV = PROJECT_ROOT / "data" / "interim" / "ten_post_verification.csv"
 
 st.set_page_config(
-    page_title="SocialPulse — All-in-One Engagement Dashboard Report",
+    page_title="SocialPulse — Social Media Engagement Dashboard",
     page_icon="📊",
     layout="wide",
 )
@@ -33,274 +36,264 @@ def load_data():
 
 df, ten_df = load_data()
 
-# --- Sidebar Filters ---
-st.sidebar.title("SocialPulse Filters")
-domain_choice = st.sidebar.selectbox(
-    "Domain Group",
-    ["All Topics", "Sports & Entertainment", "Benchmark Topics"],
+# --- Simple Sidebar Filters ---
+st.sidebar.title("Dashboard Filters")
+scope = st.sidebar.radio(
+    "Topic Scope",
+    ["Sports & Entertainment (1,756)", "All Topics (3,951)"],
+    index=0,
 )
-selected_topics = st.sidebar.multiselect(
-    "Topic Queries",
-    options=sorted(df["query"].unique()),
-    default=sorted(df["query"].unique()),
-)
-selected_formats = st.sidebar.multiselect(
-    "Duration Format",
-    options=sorted(df["duration_format"].unique()),
-    default=sorted(df["duration_format"].unique()),
-)
-exclude_outliers = st.sidebar.checkbox("Exclude Viral IQR Outliers (> 8.93M views)", value=False)
-exclude_edge_cases = st.sidebar.checkbox("Exclude Zero-View & 0s Duration Edge Cases", value=False)
 
-filtered = df[df["query"].isin(selected_topics) & df["duration_format"].isin(selected_formats)].copy()
-if domain_choice != "All Topics":
-    filtered = filtered[filtered["domain_group"] == domain_choice]
+base_df = df[df["domain_group"] == "Sports & Entertainment"].copy() if scope.startswith("Sports") else df.copy()
+
+selected_topics = st.sidebar.multiselect(
+    "Filter by Topic",
+    options=sorted(base_df["query"].unique()),
+    default=sorted(base_df["query"].unique()),
+)
+exclude_outliers = st.sidebar.checkbox("Exclude Viral Outliers (> 8.93M views)", value=False)
+
+filtered = base_df[base_df["query"].isin(selected_topics)].copy()
 if exclude_outliers:
     filtered = filtered[filtered["is_viral_outlier_flag"] == 0]
-if exclude_edge_cases:
-    filtered = filtered[(filtered["is_zero_view_flag"] == 0) & (filtered["is_zero_duration_flag"] == 0)]
 
 valid = filtered[filtered["is_valid_for_rate_flag"] == 1].copy()
 
 # --- Header ---
-st.title("SocialPulse — All-in-One Engagement & Content Intelligence Dashboard")
-st.caption("HCL Data Analytics Project | Sports & Entertainment Focus | Python (Pandas, Plotly, Streamlit) • Oracle SQL • Power BI")
+st.title("SocialPulse — Social Media Engagement Dashboard")
+st.caption("Domain: Sports & Entertainment (YouTube Dataset) | Python • Oracle SQL • Power BI")
 
-# --- Top KPI Row ---
+# --- Top KPI Cards ---
 total_posts = len(filtered)
 total_views = int(filtered["view_count"].sum())
 total_eng = int(filtered["total_engagement"].sum())
 weighted_rate = (total_eng / total_views) * 100.0 if total_views > 0 else 0.0
 median_rate = float(valid["engagement_rate_pct"].median()) if len(valid) > 0 else 0.0
-median_views = float(filtered["view_count"].median()) if total_posts > 0 else 0.0
+zero_view_cnt = int(filtered["is_zero_view_flag"].sum())
 
-c1, c2, c3, c4, c5, c6 = st.columns(6)
-c1.metric("Total Posts", f"{total_posts:,}")
-c2.metric("Total Views", f"{total_views/1e9:.2f}B" if total_views >= 1e9 else f"{total_views/1e6:.2f}M")
-c3.metric("Total Engagement", f"{total_eng/1e6:.2f}M")
-c4.metric("Weighted Eng. Rate", f"{weighted_rate:.2f}%")
-c5.metric("Median Post Rate", f"{median_rate:.2f}%")
-c6.metric("Median Views", f"{median_views:,.0f}")
+k1, k2, k3, k4, k5 = st.columns(5)
+k1.metric("Total Posts", f"{total_posts:,}")
+k2.metric("Total Views", f"{total_views/1e9:.2f}B" if total_views >= 1e9 else f"{total_views/1e6:.2f}M")
+k3.metric("Total Engagement", f"{total_eng/1e6:.2f}M", help="Total Likes + Total Comments")
+k4.metric("Median Engagement Rate", f"{median_rate:.2f}%", help="(Likes + Comments) / Views × 100")
+k5.metric("Zero-View Edge Cases", f"{zero_view_cnt}", help="Safely excluded from rate division")
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+st.info(
+    "**Documented Engagement Rate Formula:** `Engagement Rate (%) = ((Likes + Comments) / Views) × 100`  "
+    "— Zero-view posts (`Views = 0`) are safely assigned `NULL` so division by zero never occurs. "
+    f"Overall Weighted Rate = **{weighted_rate:.2f}%**."
+)
+
+# --- 4 Clear Dashboard Pages ---
+tab1, tab2, tab3, tab4 = st.tabs([
     "1. Executive Overview",
-    "2. Sports & Ent. vs Benchmark",
-    "3. Content Intelligence & 10-Post Audit",
-    "4. Timing Heatmap & Data Quality",
-    "5. SQL, DAX & Full Report",
+    "2. Top Content Types Ranked",
+    "3. Best Posting Day & Hour",
+    "4. 10-Post Audit & Edge Cases",
 ])
 
+# PAGE 1: EXECUTIVE OVERVIEW
 with tab1:
-    col_a, col_b = st.columns(2)
-    with col_a:
-        t_stats = (
-            valid.groupby(["query", "domain_group"], as_index=False)
-            .agg(median_rate=("engagement_rate_pct", "median"), posts=("video_id", "count"))
-            .sort_values("median_rate", ascending=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        topic_tbl = (
+            valid.groupby("query", as_index=False)
+            .agg(
+                posts=("video_id", "count"),
+                median_views=("view_count", "median"),
+                total_engagement=("total_engagement", "sum"),
+                median_eng_rate=("engagement_rate_pct", "median"),
+            )
+            .sort_values("median_eng_rate", ascending=True)
         )
-        fig_t = px.bar(
-            t_stats, x="median_rate", y="query", color="domain_group", orientation="h",
-            title="Median Post Engagement Rate (%) by Topic",
-            labels={"median_rate": "Median Engagement Rate (%)", "query": "Topic"},
-            color_discrete_map={"Sports & Entertainment": "#1F4E78", "Benchmark Topics": "#94A3B8"},
-            hover_data=["posts"],
+        fig_topic = px.bar(
+            topic_tbl, x="median_eng_rate", y="query", orientation="h",
+            title="Topics Ranked by Median Engagement Rate (%)",
+            labels={"median_eng_rate": "Median Engagement Rate (%)", "query": "Topic"},
+            text=topic_tbl["median_eng_rate"].map(lambda x: f"{x:.2f}%"),
+            color_discrete_sequence=["#1F4E78"],
+            hover_data=["posts", "median_views", "total_engagement"],
         )
-        st.plotly_chart(fig_t, use_container_width=True)
+        st.plotly_chart(fig_topic, use_container_width=True)
 
-    with col_b:
-        m_stats = (
-            filtered.groupby("year_month", as_index=False)
-            .agg(posts=("video_id", "count"), total_eng=("total_engagement", "sum"))
-        )
-        m_val = valid.groupby("year_month", as_index=False).agg(median_rate=("engagement_rate_pct", "median"))
-        m_all = m_stats.merge(m_val, on="year_month", how="left").query("posts >= 5").sort_values("year_month")
-        fig_m = go.Figure()
-        fig_m.add_bar(x=m_all["year_month"], y=m_all["posts"], name="Posts", marker_color="#CBD5E1")
-        fig_m.add_scatter(x=m_all["year_month"], y=m_all["median_rate"], name="Median Rate (%)", yaxis="y2", line=dict(color="#C73E1D", width=2.5))
-        fig_m.update_layout(
-            title="Monthly Upload Volume & Median Engagement Rate",
-            yaxis=dict(title="Posts"),
-            yaxis2=dict(title="Median Rate (%)", overlaying="y", side="right"),
-        )
-        st.plotly_chart(fig_m, use_container_width=True)
-
-    col_c, col_d = st.columns(2)
-    with col_c:
+    with c2:
         fig_pie = px.pie(
             names=["Likes", "Comments"],
             values=[int(filtered["like_count"].sum()), int(filtered["comment_count"].sum())],
             hole=0.55,
-            title="Engagement Composition (Likes vs. Comments)",
+            title="Engagement Split: Likes vs. Comments",
             color_discrete_sequence=["#1F4E78", "#F18F01"],
         )
         st.plotly_chart(fig_pie, use_container_width=True)
-    with col_d:
-        tree_df = (
-            filtered.groupby(["domain_group", "query", "duration_format"], as_index=False)
-            .agg(total_eng=("total_engagement", "sum"), posts=("video_id", "count"))
-        )
-        fig_tree = px.treemap(
-            tree_df, path=["domain_group", "query", "duration_format"], values="total_eng",
-            title="Interactive Engagement Treemap (Click to Drill Down)",
-            hover_data=["posts"],
-            color="domain_group",
-            color_discrete_map={"Sports & Entertainment": "#1F4E78", "Benchmark Topics": "#64748B"},
-        )
-        st.plotly_chart(fig_tree, use_container_width=True)
 
-with tab2:
-    col1, col2 = st.columns(2)
-    with col1:
-        mv_stats = (
-            filtered.groupby(["query", "domain_group"], as_index=False)
-            .agg(median_views=("view_count", "median"), total_eng=("total_engagement", "sum"))
-            .sort_values("median_views", ascending=True)
-        )
-        fig_mv = px.bar(
-            mv_stats, x="median_views", y="query", color="domain_group", orientation="h",
-            title="Median Views per Video by Topic",
-            color_discrete_map={"Sports & Entertainment": "#1F4E78", "Benchmark Topics": "#94A3B8"},
-        )
-        st.plotly_chart(fig_mv, use_container_width=True)
-
-    with col2:
-        ch_stats = (
-            valid.groupby("channel_title", as_index=False)
-            .agg(videos=("video_id", "count"), total_eng=("total_engagement", "sum"), median_rate=("engagement_rate_pct", "median"))
-            .query("videos >= 2")
-            .sort_values("total_eng", ascending=False)
-            .head(10)
-            .iloc[::-1]
-        )
-        fig_ch = px.bar(
-            ch_stats, x="total_eng", y="channel_title", orientation="h",
-            title="Top 10 Channels (>=2 Videos) by Total Engagement",
-            hover_data=["videos", "median_rate"],
-            color_discrete_sequence=["#2E86AB"],
-        )
-        st.plotly_chart(fig_ch, use_container_width=True)
-
-    st.subheader("Views vs. Engagement Rate (Interactive Scatter — Log Scale)")
-    if len(valid) > 0:
-        scatter_sample = valid.sample(min(len(valid), 1200), random_state=42)
-        fig_sc = px.scatter(
-            scatter_sample, x="view_count", y="engagement_rate_pct",
-            color="domain_group", size="total_engagement",
-            hover_data=["video_id", "query", "channel_title", "duration_format"],
-            log_x=True,
-            title="Log Views vs. Engagement Rate (%) (Sample up to 1,200 Valid Posts)",
-            color_discrete_map={"Sports & Entertainment": "#1F4E78", "Benchmark Topics": "#F18F01"},
-        )
-        st.plotly_chart(fig_sc, use_container_width=True)
-
-    st.subheader("Top 3 Videos per Topic (DENSE_RANK Output)")
-    ranked = filtered.copy()
-    ranked["rank_in_topic"] = ranked.groupby("query")["view_count"].rank(method="dense", ascending=False).astype(int)
-    top3_tbl = (
-        ranked[ranked["rank_in_topic"] <= 3]
-        .sort_values(["query", "rank_in_topic"])
-        [["query", "rank_in_topic", "video_id", "channel_title", "view_count", "total_engagement", "engagement_rate_pct"]]
+    m_posts = filtered.groupby("year_month", as_index=False).agg(posts=("video_id", "count"))
+    m_rate = valid.groupby("year_month", as_index=False).agg(median_rate=("engagement_rate_pct", "median"))
+    m_df = m_posts.merge(m_rate, on="year_month", how="left").query("posts >= 5").sort_values("year_month")
+    fig_m = go.Figure()
+    fig_m.add_bar(x=m_df["year_month"], y=m_df["posts"], name="Posts", marker_color="#CBD5E1")
+    fig_m.add_scatter(x=m_df["year_month"], y=m_df["median_rate"], name="Median Eng. Rate (%)", yaxis="y2", line=dict(color="#C73E1D", width=2.5))
+    fig_m.update_layout(
+        title="Monthly Posts & Median Engagement Rate Trend",
+        yaxis=dict(title="Posts"),
+        yaxis2=dict(title="Median Rate (%)", overlaying="y", side="right"),
     )
-    st.dataframe(top3_tbl, use_container_width=True)
+    st.plotly_chart(fig_m, use_container_width=True)
 
-with tab3:
-    col_e, col_f = st.columns(2)
-    with col_e:
-        cat_stats = (
+# PAGE 2: TOP CONTENT TYPES RANKED
+with tab2:
+    c3, c4 = st.columns(2)
+    with c3:
+        cat_tbl = (
             valid.groupby("category_name", as_index=False)
-            .agg(posts=("video_id", "count"), median_rate=("engagement_rate_pct", "median"))
+            .agg(
+                posts=("video_id", "count"),
+                median_views=("view_count", "median"),
+                total_engagement=("total_engagement", "sum"),
+                median_eng_rate=("engagement_rate_pct", "median"),
+            )
             .query("posts >= 10")
-            .sort_values("median_rate", ascending=True)
-            .tail(10)
+            .sort_values("median_eng_rate", ascending=True)
         )
         fig_cat = px.bar(
-            cat_stats, x="median_rate", y="category_name", orientation="h",
-            title="Top Content Categories (>=10 Posts) by Median Eng. Rate (%)",
+            cat_tbl, x="median_eng_rate", y="category_name", orientation="h",
+            title="Top Content Categories (>= 10 Posts) Ranked by Engagement Rate",
+            labels={"median_eng_rate": "Median Eng. Rate (%)", "category_name": "Category"},
+            text=cat_tbl["median_eng_rate"].map(lambda x: f"{x:.2f}%"),
             color_discrete_sequence=["#16A34A"],
-            hover_data=["posts"],
+            hover_data=["posts", "median_views"],
         )
         st.plotly_chart(fig_cat, use_container_width=True)
 
-    with col_f:
-        fmt_stats = (
+    with c4:
+        fmt_tbl = (
             valid[valid["duration_format"] != "Zero/Unavailable (0s)"]
             .groupby("duration_format", as_index=False)
-            .agg(posts=("video_id", "count"), median_rate=("engagement_rate_pct", "median"), total_eng=("total_engagement", "sum"))
-            .sort_values("median_rate", ascending=True)
+            .agg(
+                posts=("video_id", "count"),
+                median_views=("view_count", "median"),
+                total_engagement=("total_engagement", "sum"),
+                median_eng_rate=("engagement_rate_pct", "median"),
+            )
+            .sort_values("median_eng_rate", ascending=True)
         )
         fig_fmt = px.bar(
-            fmt_stats, x="median_rate", y="duration_format", orientation="h",
-            title="Duration Formats by Median Engagement Rate (%)",
-            hover_data=["posts", "total_eng"],
+            fmt_tbl, x="median_eng_rate", y="duration_format", orientation="h",
+            title="Video Duration Formats Ranked by Engagement Rate",
+            labels={"median_eng_rate": "Median Eng. Rate (%)", "duration_format": "Duration Format"},
+            text=fmt_tbl["median_eng_rate"].map(lambda x: f"{x:.2f}%"),
             color_discrete_sequence=["#F18F01"],
+            hover_data=["posts", "total_engagement"],
         )
         st.plotly_chart(fig_fmt, use_container_width=True)
 
-    st.subheader("Top 12 Hashtags in Filtered Descriptions")
-    tag_counts = Counter(
-        t.lower() for text in filtered["description"].dropna().astype(str) for t in re.findall(r"#([A-Za-z0-9_]+)", text)
-    ).most_common(12)
-    if tag_counts:
-        tags_df = pd.DataFrame(tag_counts, columns=["hashtag", "count"]).iloc[::-1]
-        tags_df["hashtag"] = "#" + tags_df["hashtag"]
-        st.plotly_chart(px.bar(tags_df, x="count", y="hashtag", orientation="h", color_discrete_sequence=["#4B3F72"]), use_container_width=True)
+    st.subheader("Top 10 Viral Posts (Outlier Check)")
+    top10 = filtered.nlargest(10, "view_count")[
+        ["video_id", "query", "category_name", "channel_title", "duration_format", "view_count", "like_count", "comment_count", "engagement_rate_pct"]
+    ]
+    st.dataframe(top10, use_container_width=True)
 
-    st.subheader("Mandatory 10-Post Engagement Rate Verification Audit")
-    st.dataframe(ten_df, use_container_width=True)
-
-with tab4:
+# PAGE 3: BEST POSTING DAY & HOUR
+with tab3:
     weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    day_tbl = (
+        valid.groupby("weekday_name", as_index=False)
+        .agg(posts=("video_id", "count"), median_views=("view_count", "median"), median_eng_rate=("engagement_rate_pct", "median"))
+    )
+    day_tbl["weekday_name"] = pd.Categorical(day_tbl["weekday_name"], categories=weekdays, ordered=True)
+    day_tbl = day_tbl.sort_values("weekday_name")
+
+    hour_tbl = (
+        valid.groupby("publish_hour", as_index=False)
+        .agg(posts=("video_id", "count"), median_views=("view_count", "median"), median_eng_rate=("engagement_rate_pct", "median"))
+        .sort_values("publish_hour")
+    )
+
+    best_day_row = day_tbl.sort_values("median_eng_rate", ascending=False).iloc[0]
+    stable_hours = hour_tbl[hour_tbl["posts"] >= 15] if len(hour_tbl[hour_tbl["posts"] >= 15]) > 0 else hour_tbl
+    best_hr_row = stable_hours.sort_values("median_eng_rate", ascending=False).iloc[0]
+
+    b1, b2 = st.columns(2)
+    b1.success(f"**Best Posting Day (Median Eng. Rate):** {best_day_row['weekday_name']} ({best_day_row['median_eng_rate']:.2f}%, {int(best_day_row['posts'])} posts)")
+    b2.success(f"**Best Posting Hour (UTC):** {int(best_hr_row['publish_hour']):02d}:00 UTC ({best_hr_row['median_eng_rate']:.2f}%, {int(best_hr_row['posts'])} posts)")
+
+    c5, c6 = st.columns(2)
+    with c5:
+        fig_day = px.bar(
+            day_tbl, x="weekday_name", y="median_eng_rate",
+            title="Median Engagement Rate (%) by Day of Week",
+            labels={"weekday_name": "Day of Week", "median_eng_rate": "Median Eng. Rate (%)"},
+            color_discrete_sequence=["#1F4E78"],
+            hover_data=["posts", "median_views"],
+        )
+        st.plotly_chart(fig_day, use_container_width=True)
+    with c6:
+        fig_hr = px.line(
+            hour_tbl, x="publish_hour", y="median_eng_rate", markers=True,
+            title="Median Engagement Rate (%) by Hour of Day (UTC)",
+            labels={"publish_hour": "Publish Hour (UTC)", "median_eng_rate": "Median Eng. Rate (%)"},
+            hover_data=["posts", "median_views"],
+        )
+        st.plotly_chart(fig_hr, use_container_width=True)
+
     heat = (
         valid.pivot_table(index="weekday_name", columns="publish_hour", values="engagement_rate_pct", aggfunc="median")
         .reindex(index=weekdays, columns=list(range(24)))
     )
-    fig_h = px.imshow(
+    fig_heat = px.imshow(
         heat,
-        labels=dict(x="Publish Hour (UTC)", y="Weekday", color="Median Eng. Rate (%)"),
-        title="Publishing Day x UTC Hour Heatmap (Median Engagement Rate %)",
+        title="Day of Week × Hour (UTC) Engagement Rate Heatmap",
+        labels=dict(x="Publish Hour (UTC)", y="Weekday", color="Median Rate (%)"),
         color_continuous_scale="YlGnBu",
         aspect="auto",
     )
-    st.plotly_chart(fig_h, use_container_width=True)
+    st.plotly_chart(fig_heat, use_container_width=True)
 
-    col_w1, col_w2 = st.columns(2)
-    with col_w1:
-        day_df = valid.groupby("weekday_name", as_index=False).agg(posts=("video_id", "count"), median_rate=("engagement_rate_pct", "median"))
-        day_df["weekday_name"] = pd.Categorical(day_df["weekday_name"], categories=weekdays, ordered=True)
-        day_df = day_df.sort_values("weekday_name")
-        st.plotly_chart(px.bar(day_df, x="weekday_name", y="median_rate", title="Best Posting Day (Median Eng. Rate %)", hover_data=["posts"]), use_container_width=True)
-    with col_w2:
-        hr_df = valid.groupby("publish_hour", as_index=False).agg(posts=("video_id", "count"), median_rate=("engagement_rate_pct", "median")).sort_values("publish_hour")
-        st.plotly_chart(px.line(hr_df, x="publish_hour", y="median_rate", markers=True, title="Best Posting Hour UTC (Median Eng. Rate %)", hover_data=["posts"]), use_container_width=True)
-
-    st.subheader("Edge-Case Audit Summary")
-    audit_tbl = pd.DataFrame([
-        {"Check": "Zero-View Posts (view_count == 0)", "Count": int(filtered["is_zero_view_flag"].sum()), "Handling": "Rate safely set to NULL/NaN"},
-        {"Check": "Ratio Anomalies (like > view)", "Count": int(filtered["is_ratio_anomaly_flag"].sum()), "Handling": "Flagged (100% overlap with zero-view rows)"},
-        {"Check": "Zero-Duration Posts (duration == 0s)", "Count": int(filtered["is_zero_duration_flag"].sum()), "Handling": "Flagged as livestreams / 24-7 radios"},
-        {"Check": "Viral IQR Outliers (> 8.93M views)", "Count": int(filtered["is_viral_outlier_flag"].sum()), "Handling": "Flagged; toggle in sidebar"},
+# PAGE 4: 10-POST AUDIT & EDGE CASES
+with tab4:
+    st.subheader("1. Edge Cases Handled (Data Quality Summary)")
+    edge_tbl = pd.DataFrame([
+        {
+            "Edge Case": "Zero-View Posts (view_count = 0)",
+            "Count in Selection": int(filtered["is_zero_view_flag"].sum()),
+            "How Handled": "Flagged (`is_zero_view_flag = 1`); Engagement Rate set to NULL/NaN so division by zero never happens.",
+        },
+        {
+            "Edge Case": "Zero-Duration / Live / Unavailable Posts (duration = 0s)",
+            "Count in Selection": int(filtered["is_zero_duration_flag"].sum()),
+            "How Handled": "Flagged (`is_zero_duration_flag = 1`); kept separately from Shorts/Standard/Long-Form.",
+        },
+        {
+            "Edge Case": "Ratio Anomalies (like_count > view_count)",
+            "Count in Selection": int(filtered["is_ratio_anomaly_flag"].sum()),
+            "How Handled": "Flagged (`is_ratio_anomaly_flag = 1`); excluded from average engagement rate calculations.",
+        },
+        {
+            "Edge Case": "Viral Outlier Posts (views > 8,925,727)",
+            "Count in Selection": int(filtered["is_viral_outlier_flag"].sum()),
+            "How Handled": "Flagged (`is_viral_outlier_flag = 1`); use sidebar checkbox to view metrics with or without viral outliers.",
+        },
     ])
-    st.table(audit_tbl)
-    st.download_button(
-        "Download Filtered Cleaned CSV",
-        data=filtered.to_csv(index=False).encode("utf-8"),
-        file_name="socialpulse_filtered.csv",
-        mime="text/csv",
+    st.table(edge_tbl)
+
+    st.subheader("2. Verify Engagement Rate for 10 Sample Posts")
+    st.caption("Checked manually, in Python, and in SQL: `((Likes + Comments) / Views) × 100`")
+    st.dataframe(
+        ten_df[["video_id", "query", "category_name", "channel_title", "view_count", "like_count", "comment_count", "total_engagement", "engagement_rate_rounded_6", "is_zero_view_flag"]],
+        use_container_width=True,
     )
 
-with tab5:
-    st.subheader("Executive Insights & Actionable Recommendations")
+    st.subheader("3. Simple Key Insights Summary")
     st.markdown(
         """
-        - **Viral Outlier Effect**: `612` IQR viral outliers (`> 8.93M` views) inflate Mean Views by **6.8x** (`1.22M` → `8.28M`), proving why **Median Views** (`640,542.5`) is the primary benchmark.
-        - **Sports & Entertainment vs. Benchmark**: Sports & Entertainment achieves **2.77x higher median views** (`1,066,756` vs. `378,273`) and higher weighted engagement (`1.5455%` vs. `1.3303%`), led by **gaming** (`2.20%` median rate) and **sports** (`128.20M` total interactions).
-        - **Format Strategy**: Pair **Shorts (`<=60s`)** for volume (`81.68%` of all engagement) with **Standard (`5–20 min`)** uploads for top per-view median rate (`1.47%`).
-        - **Best Publishing Window (UTC)**: **Thursday** (`1.3604%`) and **22:00 UTC** (`2.1178%`, `n=122`). *(Observational association only — not causal proof.)*
+        - **Top Content Types**: Among Sports & Entertainment topics, **Gaming** has the highest median engagement rate (**2.20%**), while **Sports** generates the highest total interactions (**128.20M**). By video format, **Standard (5–20 min)** videos achieve the highest median engagement rate (**1.47%**), while **Shorts (<=60s)** drive the largest total engagement volume (**81.68%** of all interactions).
+        - **Best Posting Time**: Across the full dataset, **Thursday** (**1.36%** median rate) and **22:00 UTC** (**2.12%** median rate) achieve the strongest typical engagement rates.
+        - **Why Cleaning & Medians Matter**: Excluding the `612` viral outliers drops Mean Views by **6.8×**, showing why Median is safer than Mean for everyday reporting, and flagging the `17` zero-view posts prevents formula errors.
         """
     )
-    st.subheader("Oracle SQL Scripts & Power BI DAX Measures")
-    sql_choice = st.selectbox("Select Script to View", ["sql/01_create_tables.sql", "sql/03_analysis_queries.sql", "sql/04_validation_queries.sql", "powerbi/dax_measures.dax"])
-    st.code((PROJECT_ROOT / sql_choice).read_text(encoding="utf-8"), language="sql" if sql_choice.endswith(".sql") else "text")
 
-    st.subheader("Cleaned Dataset Preview (Top 25 Rows)")
-    st.dataframe(filtered[["video_id", "query", "category_name", "channel_title", "full_date", "duration_format", "view_count", "like_count", "comment_count", "engagement_rate_pct", "is_viral_outlier_flag"]].head(25), use_container_width=True)
+    st.download_button(
+        "Download Cleaned & Flagged CSV",
+        data=filtered.to_csv(index=False).encode("utf-8"),
+        file_name="socialpulse_cleaned_selection.csv",
+        mime="text/csv",
+    )
