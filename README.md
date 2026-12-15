@@ -83,8 +83,8 @@ SocialPulse/
 ## 5. Installation & Execution Instructions
 
 ```bash
-git clone <your-repo-url>
-cd SocialPulse
+git clone https://github.com/adityasoam1326/SOCIAL-MEDIA-ENGAGEMENT.git
+cd SOCIAL-MEDIA-ENGAGEMENT
 pip install -r requirements.txt
 
 # Run automated tests, reconciliation, visual charts & interactive dashboards
