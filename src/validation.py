@@ -69,7 +69,7 @@ def run_relational_reconciliation(processed_dir: Path = DEFAULT_PROCESSED_DIR) -
             "total_comments": int(master_df["comment_count"].sum()),
             "total_engagement": int(master_df["total_engagement"].sum()),
             "weighted_eng_rate_pct": round(
-                (master_df["total_engagement"].sum() / master_df["view_count"].sum()) * 100.0, 6
+                float(master_df["total_engagement"].sum() / master_df["view_count"].sum()) * 100.0, 6
             ),
         }
 
@@ -101,9 +101,11 @@ def run_relational_reconciliation(processed_dir: Path = DEFAULT_PROCESSED_DIR) -
             "orphan_fk_count": orphan_total,
             "sql_totals": {k: int(v) if k != "weighted_eng_rate_pct" else float(v) for k, v in sql_totals.items()},
             "python_totals": py_totals,
-            "totals_exact_match": sql_totals["total_views"] == py_totals["total_views"]
-            and sql_totals["total_engagement"] == py_totals["total_engagement"]
-            and abs(sql_totals["weighted_eng_rate_pct"] - py_totals["weighted_eng_rate_pct"]) < 1e-6,
+            "totals_exact_match": bool(
+                sql_totals["total_views"] == py_totals["total_views"]
+                and sql_totals["total_engagement"] == py_totals["total_engagement"]
+                and abs(sql_totals["weighted_eng_rate_pct"] - py_totals["weighted_eng_rate_pct"]) < 1e-6
+            ),
             "ten_post_count": int(len(merged_ten)),
             "ten_post_max_rate_diff": float(ten_diff),
         }
